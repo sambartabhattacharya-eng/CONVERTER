@@ -13,7 +13,7 @@ from telegram.ext import (
 
 # --- CONFIGURATION ---
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
-FOOTER_USERNAME = "Seventerz"
+FOOTER_USERNAME = "chtgc"
 COMMUNITY_HANDLE = "@chtgc"
 STAR_PRICE_USD = 0.015  # 1 Telegram Star ≈ $0.015
 
