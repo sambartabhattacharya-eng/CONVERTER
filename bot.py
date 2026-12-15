@@ -1,3 +1,4 @@
+import os
 import re
 import time
 import httpx
@@ -5,7 +6,7 @@ from telegram import Update
 from telegram.ext import ApplicationBuilder, MessageHandler, filters, ContextTypes
 
 # --- CONFIGURATION ---
-BOT_TOKEN = "YOUR_BOT_TOKEN_HERE"
+BOT_TOKEN = os.environ.get("BOT_TOKEN")
 FOOTER_HANDLE = "@YourUsername"
 STAR_PRICE_USD = 0.015  # Telegram Stars base value (~$0.015/Star)
 
