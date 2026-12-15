@@ -163,12 +163,19 @@ async def fetch_usd_inr() -> float:
 
     url = "https://api.coingecko.com/api/v3/simple/price"
     params = {"ids": "tether", "vs_currencies": "inr"}
-    async with httpx.AsyncClient(timeout=5.0) as client:
-        resp = await client.get(url, params=params)
-        data = resp.json()
-        rate = float(data["tether"]["inr"])
-        price_cache["usd_inr"] = (rate, now)
-        return rate
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(url, params=params)
+            data = resp.json()
+            if "tether" in data and "inr" in data["tether"]:
+                rate = float(data["tether"]["inr"])
+                price_cache["usd_inr"] = (rate, now)
+                return rate
+    except Exception as e:
+        print(f"Error fetching USD/INR rate: {e}")
+
+    # Return last cached rate if available, otherwise fallback
+    return price_cache["usd_inr"][0] if "usd_inr" in price_cache else 85.0
 
 
 async def get_usd_price(unit: str) -> tuple[float | None, str, str | None]:
