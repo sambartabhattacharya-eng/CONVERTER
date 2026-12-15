@@ -13,38 +13,34 @@ from telegram.ext import (
 
 # --- CONFIGURATION ---
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
-FOOTER_HANDLE = "@Seventerz"
+FOOTER_USERNAME = "Seventerz"
 COMMUNITY_HANDLE = "@chtgc"
 STAR_PRICE_USD = 0.015  # 1 Telegram Star ≈ $0.015
 
-# Your Telegram Premium Custom Emoji IDs
+# Telegram Premium Custom Emoji IDs (id, fallback_emoji)
+# Animations play automatically as long as the bot owner has Telegram Premium
 EMOJI = {
-    "gram": '<tg-emoji emoji-id="5427168083074628963">💎</tg-emoji>',
-    "usdt": '<tg-emoji emoji-id="5197434882321567830">💵</tg-emoji>',
-    "inr":  '<tg-emoji emoji-id="5199552030615558774">🪙</tg-emoji>',
-    "star": '<tg-emoji emoji-id="5438496463044752972">⭐️</tg-emoji>',
-    "sol":  '<tg-emoji emoji-id="5202113974312653146">🪙</tg-emoji>',
-    "btc":  '<tg-emoji emoji-id="5379773896352355687">🪙</tg-emoji>',
+    "gram": ("6016957815409611126", "💎"),
+    "usdt": ("6019401754880250005", "💸"),
+    "inr":  ("5445353829304387411", "💳"),
+    "star": ("6019523345404400152", "⭐️"),
+    "sol":  ("5202113974312653146", "🪙"),
+    "btc":  ("5379773896352355687", "🪙"),
 }
 
 # Case-insensitive aliases mapped to CoinGecko IDs
 COIN_ALIASES = {
-    # TON / Gram
     "t": "the-open-network",
     "g": "the-open-network",
     "ton": "the-open-network",
     "gram": "the-open-network",
     "grams": "the-open-network",
-    # Solana
     "sol": "solana",
     "solana": "solana",
-    # Bitcoin
     "btc": "bitcoin",
     "bitcoin": "bitcoin",
-    # Ethereum
     "eth": "ethereum",
     "ethereum": "ethereum",
-    # Other popular cryptos
     "bnb": "binancecoin",
     "doge": "dogecoin",
     "dogecoin": "dogecoin",
@@ -58,7 +54,6 @@ COIN_ALIASES = {
     "usdc": "usd-coin",
 }
 
-# Friendly display labels & emoji keys for known coins
 DISPLAY_INFO = {
     "the-open-network": ("Gram", "gram"),
     "solana": ("SOL", "sol"),
@@ -78,20 +73,90 @@ INR_ALIASES = {"inr", "rs", "₹", "rupee", "rupees"}
 STAR_ALIASES = {"s", "star", "stars"}
 TON_ALIASES = {"t", "g", "ton", "gram", "grams"}
 
-# Cache: { "key": (price_in_usd, timestamp) }
 price_cache = {}
-CACHE_TTL = 60  # Refresh live market data every 60 seconds
+CACHE_TTL = 60
 
 
-def get_icon(emoji_key: str | None) -> str:
-    """Returns the custom premium emoji tag if available, else a default coin icon."""
+def build_row_block(emoji_key: str | None, label: str, value_str: str) -> dict:
+    """Builds a single rich_message row: [Red Emoji Pill] [Black Label Pill] [Green Number Pill]."""
     if emoji_key and emoji_key in EMOJI:
-        return EMOJI[emoji_key]
-    return "🪙"
+        emoji_id, fallback = EMOJI[emoji_key]
+        icon_text = {
+            "type": "custom_emoji",
+            "custom_emoji_id": emoji_id,
+            "alternative_text": fallback,
+        }
+    else:
+        icon_text = "🪙"
+
+    padded_label = f"{label:<4}"
+
+    return {
+        "type": "paragraph",
+        "text": [
+            {
+                "type": "button",
+                "button": {
+                    "text": icon_text,
+                    "style": "danger",
+                    "copy_text": {"text": label},
+                },
+            },
+            {
+                "type": "code",
+                "text": f" {padded_label} : ",
+            },
+            {
+                "type": "button",
+                "button": {
+                    "text": value_str,
+                    "style": "success",
+                    "copy_text": {"text": value_str},
+                },
+            },
+        ],
+    }
+
+
+def build_footer_block() -> dict:
+    """Builds the quoted 'Bot by : @Seventerz' footer."""
+    return {
+        "type": "blockquote",
+        "blocks": [
+            {
+                "type": "paragraph",
+                "text": [
+                    {"type": "bold", "text": "Bot by"},
+                    " : ",
+                    {
+                        "type": "mention",
+                        "text": f"@{FOOTER_USERNAME}",
+                        "username": FOOTER_USERNAME,
+                    },
+                ],
+            }
+        ],
+    }
+
+
+async def send_rich_message(chat_id: int, blocks: list, reply_to_message_id: int | None = None):
+    """Sends a Bot API 10.3 Rich Message directly via Telegram's sendRichMessage endpoint."""
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendRichMessage"
+    payload = {
+        "chat_id": chat_id,
+        "rich_message": {"blocks": blocks},
+    }
+    if reply_to_message_id:
+        payload["reply_parameters"] = {"message_id": reply_to_message_id}
+
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.post(url, json=payload)
+        data = resp.json()
+        if not data.get("ok"):
+            print(f"sendRichMessage error: {data}")
 
 
 async def fetch_usd_inr() -> float:
-    """Fetches live USD to INR rate via Tether/INR on CoinGecko."""
     now = time.time()
     if "usd_inr" in price_cache and now - price_cache["usd_inr"][1] < CACHE_TTL:
         return price_cache["usd_inr"][0]
@@ -107,12 +172,8 @@ async def fetch_usd_inr() -> float:
 
 
 async def get_usd_price(unit: str) -> tuple[float | None, str, str | None]:
-    """
-    Returns (price_in_usd, display_label, emoji_key) for any supported currency.
-    """
     unit = unit.lower().strip()
 
-    # 1. Core Fiat & Telegram Stars
     if unit in USD_ALIASES:
         return 1.0, "USDT", "usdt"
     if unit in INR_ALIASES:
@@ -121,7 +182,6 @@ async def get_usd_price(unit: str) -> tuple[float | None, str, str | None]:
     if unit in STAR_ALIASES:
         return STAR_PRICE_USD, "STAR", "star"
 
-    # 2. Resolve CoinGecko ID & display info
     now = time.time()
     cg_id = COIN_ALIASES.get(unit)
     cache_key = cg_id if cg_id else unit
@@ -134,7 +194,6 @@ async def get_usd_price(unit: str) -> tuple[float | None, str, str | None]:
     if cache_key in price_cache and now - price_cache[cache_key][1] < CACHE_TTL:
         return price_cache[cache_key][0], label, emoji_key
 
-    # 3. Fetch live market price from CoinGecko
     url = "https://api.coingecko.com/api/v3/simple/price"
     params = {"ids": cg_id, "vs_currencies": "usd"} if cg_id else {"symbols": unit, "vs_currencies": "usd"}
 
@@ -158,7 +217,6 @@ async def get_usd_price(unit: str) -> tuple[float | None, str, str | None]:
 
 
 def format_num(val: float) -> str:
-    """Formats numbers cleanly (more decimals for tiny crypto amounts like BTC)."""
     if val == 0:
         return "0.00"
     if val < 0.01:
@@ -167,18 +225,25 @@ def format_num(val: float) -> str:
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Beautiful welcome message when someone starts the bot."""
+    gram_id, gram_fb = EMOJI["gram"]
+    usdt_id, usdt_fb = EMOJI["usdt"]
+    inr_id, inr_fb = EMOJI["inr"]
+    star_id, star_fb = EMOJI["star"]
+    sol_id, sol_fb = EMOJI["sol"]
+    btc_id, btc_fb = EMOJI["btc"]
+
     welcome_text = (
-        f"{EMOJI['gram']} <b>Welcome to the Live Converter Bot!</b>\n"
+        f'<tg-emoji emoji-id="{gram_id}">{gram_fb}</tg-emoji> <b>Welcome to the Live Converter Bot!</b>\n'
         f"<i>Exclusively made for {COMMUNITY_HANDLE}</i>\n\n"
         f"Send any amount to get instant live market conversions:\n"
-        f"{EMOJI['gram']} <code>4t</code> / <code>4g</code> / <code>4 ton</code>\n"
-        f"{EMOJI['usdt']} <code>10$</code> / <code>10 usdt</code> / <code>10 dollar</code>\n"
-        f"{EMOJI['inr']} <code>500 inr</code> / <code>500 rs</code>\n"
-        f"{EMOJI['star']} <code>400 star</code> / <code>400s</code>\n"
-        f"{EMOJI['sol']} <code>2 sol</code>  •  {EMOJI['btc']} <code>0.01 btc</code>\n\n"
+        f'<tg-emoji emoji-id="{gram_id}">{gram_fb}</tg-emoji> <code>4t</code> / <code>4g</code> / <code>4 ton</code>\n'
+        f'<tg-emoji emoji-id="{usdt_id}">{usdt_fb}</tg-emoji> <code>10$</code> / <code>10 usdt</code> / <code>10 dollar</code>\n'
+        f'<tg-emoji emoji-id="{inr_id}">{inr_fb}</tg-emoji> <code>500 inr</code> / <code>500 rs</code>\n'
+        f'<tg-emoji emoji-id="{star_id}">{star_fb}</tg-emoji> <code>400 star</code> / <code>400s</code>\n'
+        f'<tg-emoji emoji-id="{sol_id}">{sol_fb}</tg-emoji> <code>2 sol</code>  •  '
+        f'<tg-emoji emoji-id="{btc_id}">{btc_fb}</tg-emoji> <code>0.01 btc</code>\n\n'
         f"🔄 <b>Direct Pairs:</b> <code>2 sol to btc</code> or <code>1000 inr to ton</code>\n"
-        f"<blockquote><b>Bot by : {FOOTER_HANDLE}</b></blockquote>"
+        f"<blockquote><b>Bot by : @{FOOTER_USERNAME}</b></blockquote>"
     )
     await update.message.reply_text(welcome_text, parse_mode="HTML")
 
@@ -188,6 +253,8 @@ async def convert_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     text = update.message.text.strip().lower()
+    chat_id = update.effective_chat.id
+    msg_id = update.message.message_id
 
     # Pattern A: Direct pair conversion (e.g., "4 sol to btc", "1000 inr to ton")
     pair_match = re.fullmatch(
@@ -205,19 +272,15 @@ async def convert_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         converted = (amount * from_usd) / to_usd
-        reply_text = (
-            f"{get_icon(from_emoji)} <code> {from_label} : </code> <code>{format_num(amount)}</code>\n"
-            f"{get_icon(to_emoji)} <code> {to_label} : </code> <code>{format_num(converted)}</code>\n"
-            f"<blockquote><b>Bot by : {FOOTER_HANDLE}</b></blockquote>"
-        )
-        await update.message.reply_text(
-            reply_text,
-            parse_mode="HTML",
-            reply_to_message_id=update.message.message_id,
-        )
+        blocks = [
+            build_row_block(from_emoji, from_label, format_num(amount)),
+            build_row_block(to_emoji, to_label, format_num(converted)),
+            build_footer_block(),
+        ]
+        await send_rich_message(chat_id, blocks, reply_to_message_id=msg_id)
         return
 
-    # Pattern B: Single currency input (e.g., "4t", "4G", "6.5$", "4 Dollar", "2 sol", "0.5 btc")
+    # Pattern B: Single currency input
     single_match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([a-z$₹]+)", text)
     if not single_match:
         return
@@ -240,26 +303,19 @@ async def convert_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     inr_val = usd_value * usd_inr
     star_val = usd_value / STAR_PRICE_USD
 
-    # If the user entered an extra crypto (like SOL, BTC, ETH), display it at the top with its custom emoji
-    header = ""
+    blocks = []
     if unit not in (USD_ALIASES | INR_ALIASES | STAR_ALIASES | TON_ALIASES):
-        padded_label = f"{input_label:<4}"
-        header = f"{get_icon(input_emoji)} <code> {padded_label} : </code> <code>{format_num(amount)}</code>\n"
+        blocks.append(build_row_block(input_emoji, input_label, format_num(amount)))
 
-    reply_text = (
-        f"{header}"
-        f"{EMOJI['gram']} <code> Gram : </code> <code>{format_num(gram_val)}</code>\n"
-        f"{EMOJI['usdt']} <code> USDT : </code> <code>{format_num(usd_value)}</code>\n"
-        f"{EMOJI['inr']} <code> INR  : </code> <code>{format_num(inr_val)}</code>\n"
-        f"{EMOJI['star']} <code> STAR : </code> <code>{format_num(star_val)}</code>\n"
-        f"<blockquote><b>Bot by : {FOOTER_HANDLE}</b></blockquote>"
-    )
+    blocks.extend([
+        build_row_block("gram", "Gram", format_num(gram_val)),
+        build_row_block("usdt", "USDT", format_num(usd_value)),
+        build_row_block("inr", "INR", format_num(inr_val)),
+        build_row_block("star", "STAR", format_num(star_val)),
+        build_footer_block(),
+    ])
 
-    await update.message.reply_text(
-        reply_text,
-        parse_mode="HTML",
-        reply_to_message_id=update.message.message_id,
-    )
+    await send_rich_message(chat_id, blocks, reply_to_message_id=msg_id)
 
 
 def main():
