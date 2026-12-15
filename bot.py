@@ -18,7 +18,6 @@ COMMUNITY_HANDLE = "@chtgc"
 STAR_PRICE_USD = 0.015  # 1 Telegram Star ≈ $0.015
 
 # Telegram Premium Custom Emoji IDs (id, fallback_emoji)
-# Animations play automatically as long as the bot owner has Telegram Premium
 EMOJI = {
     "gram": ("6016957815409611126", "💎"),
     "usdt": ("6019401754880250005", "💸"),
@@ -73,8 +72,46 @@ INR_ALIASES = {"inr", "rs", "₹", "rupee", "rupees"}
 STAR_ALIASES = {"s", "star", "stars"}
 TON_ALIASES = {"t", "g", "ton", "gram", "grams"}
 
+ALL_KNOWN_UNITS = set(COIN_ALIASES.keys()) | USD_ALIASES | INR_ALIASES | STAR_ALIASES
+
+MULTIPLIERS = {
+    "k": 1_000,
+    "m": 1_000_000,
+    "mil": 1_000_000,
+    "million": 1_000_000,
+    "b": 1_000_000_000,
+    "bil": 1_000_000_000,
+    "billion": 1_000_000_000,
+}
+
 price_cache = {}
 CACHE_TTL = 60
+
+
+def parse_amount_and_unit(num_str: str, rest: str) -> tuple[float, str] | None:
+    """
+    Parses shorthand multipliers like '50k inr', '50 k inr', '40m$', '40 mil star', '5 btc'.
+    Prevents splitting coins like 'btc' or 'bnb' into multiplier 'b' + 'tc'/'nb'.
+    """
+    amount = float(num_str)
+    rest = rest.strip()
+
+    # If the whole remainder is already a known currency (e.g., "btc", "bnb", "ton", "$"), use it directly
+    if rest in ALL_KNOWN_UNITS:
+        return amount, rest
+
+    # Check for a multiplier prefix (longest first so 'mil' matches before 'm')
+    mult_match = re.fullmatch(r"(million|billion|mil|bil|k|m|b)\s*([a-z$₹]+)", rest)
+    if mult_match:
+        mult_key = mult_match.group(1)
+        unit = mult_match.group(2)
+        return amount * MULTIPLIERS[mult_key], unit
+
+    # Fallback for any unlisted coin ticker (e.g., "100 pepe")
+    if re.fullmatch(r"[a-z$₹]+", rest):
+        return amount, rest
+
+    return None
 
 
 def build_row_block(emoji_key: str | None, label: str, value_str: str) -> dict:
@@ -119,7 +156,7 @@ def build_row_block(emoji_key: str | None, label: str, value_str: str) -> dict:
 
 
 def build_footer_block() -> dict:
-    """Builds the quoted 'Bot by : @Seventerz' footer."""
+    """Builds the quoted 'Bot by : @chtgc' footer."""
     return {
         "type": "blockquote",
         "blocks": [
@@ -174,7 +211,6 @@ async def fetch_usd_inr() -> float:
     except Exception as e:
         print(f"Error fetching USD/INR rate: {e}")
 
-    # Return last cached rate if available, otherwise fallback
     return price_cache["usd_inr"][0] if "usd_inr" in price_cache else 85.0
 
 
@@ -244,12 +280,12 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"<i>Exclusively made for {COMMUNITY_HANDLE}</i>\n\n"
         f"Send any amount to get instant live market conversions:\n"
         f'<tg-emoji emoji-id="{gram_id}">{gram_fb}</tg-emoji> <code>4t</code> / <code>4g</code> / <code>4 ton</code>\n'
-        f'<tg-emoji emoji-id="{usdt_id}">{usdt_fb}</tg-emoji> <code>10$</code> / <code>10 usdt</code> / <code>10 dollar</code>\n'
-        f'<tg-emoji emoji-id="{inr_id}">{inr_fb}</tg-emoji> <code>500 inr</code> / <code>500 rs</code>\n'
-        f'<tg-emoji emoji-id="{star_id}">{star_fb}</tg-emoji> <code>400 star</code> / <code>400s</code>\n'
+        f'<tg-emoji emoji-id="{usdt_id}">{usdt_fb}</tg-emoji> <code>10$</code> / <code>50k$</code> / <code>40m usdt</code>\n'
+        f'<tg-emoji emoji-id="{inr_id}">{inr_fb}</tg-emoji> <code>500 inr</code> / <code>50 k rs</code>\n'
+        f'<tg-emoji emoji-id="{star_id}">{star_fb}</tg-emoji> <code>400 star</code> / <code>40 mil star</code>\n'
         f'<tg-emoji emoji-id="{sol_id}">{sol_fb}</tg-emoji> <code>2 sol</code>  •  '
         f'<tg-emoji emoji-id="{btc_id}">{btc_fb}</tg-emoji> <code>0.01 btc</code>\n\n'
-        f"🔄 <b>Direct Pairs:</b> <code>2 sol to btc</code> or <code>1000 inr to ton</code>\n"
+        f"🔄 <b>Direct Pairs:</b> <code>2 sol to btc</code> or <code>50k inr to ton</code>\n"
         f"<blockquote><b>Bot by : @{FOOTER_USERNAME}</b></blockquote>"
     )
     await update.message.reply_text(welcome_text, parse_mode="HTML")
@@ -263,78 +299,6 @@ async def convert_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     msg_id = update.message.message_id
 
-    # Pattern A: Direct pair conversion (e.g., "4 sol to btc", "1000 inr to ton")
+    # Pattern A: Direct pair conversion (e.g., "50k inr to ton", "40 mil star to usd")
     pair_match = re.fullmatch(
-        r"(\d+(?:\.\d+)?)\s*([a-z$₹]+)\s+(?:to|in)\s+([a-z$₹]+)", text
-    )
-    if pair_match:
-        amount = float(pair_match.group(1))
-        from_unit = pair_match.group(2)
-        to_unit = pair_match.group(3)
-
-        from_usd, from_label, from_emoji = await get_usd_price(from_unit)
-        to_usd, to_label, to_emoji = await get_usd_price(to_unit)
-
-        if from_usd is None or to_usd is None:
-            return
-
-        converted = (amount * from_usd) / to_usd
-        blocks = [
-            build_row_block(from_emoji, from_label, format_num(amount)),
-            build_row_block(to_emoji, to_label, format_num(converted)),
-            build_footer_block(),
-        ]
-        await send_rich_message(chat_id, blocks, reply_to_message_id=msg_id)
-        return
-
-    # Pattern B: Single currency input
-    single_match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([a-z$₹]+)", text)
-    if not single_match:
-        return
-
-    amount = float(single_match.group(1))
-    unit = single_match.group(2)
-
-    input_usd_price, input_label, input_emoji = await get_usd_price(unit)
-    if input_usd_price is None:
-        return
-
-    ton_usd, _, _ = await get_usd_price("ton")
-    usd_inr = await fetch_usd_inr()
-
-    if ton_usd is None:
-        return
-
-    usd_value = amount * input_usd_price
-    gram_val = usd_value / ton_usd
-    inr_val = usd_value * usd_inr
-    star_val = usd_value / STAR_PRICE_USD
-
-    blocks = []
-    if unit not in (USD_ALIASES | INR_ALIASES | STAR_ALIASES | TON_ALIASES):
-        blocks.append(build_row_block(input_emoji, input_label, format_num(amount)))
-
-    blocks.extend([
-        build_row_block("gram", "Gram", format_num(gram_val)),
-        build_row_block("usdt", "USDT", format_num(usd_value)),
-        build_row_block("inr", "INR", format_num(inr_val)),
-        build_row_block("star", "STAR", format_num(star_val)),
-        build_footer_block(),
-    ])
-
-    await send_rich_message(chat_id, blocks, reply_to_message_id=msg_id)
-
-
-def main():
-    if not BOT_TOKEN:
-        raise ValueError("BOT_TOKEN environment variable is missing!")
-
-    app = ApplicationBuilder().token(BOT_TOKEN).build()
-    app.add_handler(CommandHandler("start", start_command))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, convert_message))
-    print("Live multi-currency converter bot is running...")
-    app.run_polling()
-
-
-if __name__ == "__main__":
-    main()
+        r"(\d+(?:\.\d+)?)\s*
