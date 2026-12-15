@@ -301,4 +301,5 @@ async def convert_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # Pattern A: Direct pair conversion (e.g., "50k inr to ton", "40 mil star to usd")
     pair_match = re.fullmatch(
-        r"(\d+(?:\.\d+)?)\s*
+        r"(\d+(?:\.\d+)?)\s*([a-z$₹\s]+?)\s+(?:to|in)\s+([a-z$₹]+)", text
+    )
